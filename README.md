@@ -19,8 +19,6 @@ Most practitioners use PyTorch or TensorFlow as black boxes. This project is my 
 A `Value` object wraps a single floating-point number and tracks every operation performed on it, building a **computational graph** automatically.
 
 ```python
-from micrograd import Value
-
 x1 = Value(2.0, label='x1')
 w1 = Value(-3.0, label='w1')
 b  = Value(6.7, label='b')
@@ -28,7 +26,7 @@ b  = Value(6.7, label='b')
 n = x1 * w1 + b
 out = n.tanh()
 
-out.backward()   # computes gradients for all nodes in the graph
+out.backward()   # computes gradients for all nodes automatically
 
 print(x1.grad)   # ∂out/∂x1
 print(w1.grad)   # ∂out/∂w1
@@ -36,36 +34,20 @@ print(w1.grad)   # ∂out/∂w1
 
 **Supported operations:**
 
-| Operation | Method | Gradient Rule |
-|-----------|--------|---------------|
-| Addition | `__add__` | Gradient passes through (×1) |
-| Multiplication | `__mul__` | Each input scaled by the other |
-| Tanh activation | `tanh()` | `(1 - tanh²) × upstream grad` |
+| Operation | Method | Notes |
+|-----------|--------|-------|
+| Addition | `__add__`, `__radd__` | Gradient passes through |
+| Multiplication | `__mul__`, `__rmul__` | Each input scaled by the other |
+| Subtraction | `__sub__` | Built on `__add__` and `__neg__` |
+| Division | `__truediv__` | Built on `__mul__` and `__pow__` |
+| Power | `__pow__` | Supports int and float exponents |
+| Negation | `__neg__` | Built on `__mul__` |
+| Exponent | `exp()` | e^x with correct gradient |
+| Tanh | `tanh()` | Activation function with local gradient |
 
 ---
 
-### Computational Graph Visualization
-
-Using `graphviz`, the full forward-pass graph can be rendered as an SVG — showing every `Value` node, its data, its gradient, and the operation that produced it.
-
-```python
-draw_dot(out)
-```
-
-Example output for a single neuron `out = tanh(x1·w1 + x2·w2 + b)`:
-
-```
-[x1] ──→ (*) ──→ [x1w1] ──→
-                             (+) ──→ [n] ──→ (tanh) ──→ [out]
-[w1] ──→ (*) ──→ [x1w1] ──→
-[x2] ──→ (*) ──→ [x2w2] ──→
-[w2] ──→ (*)    ──────────→
-[b]  ───────────────────→
-```
-
----
-
-### Backpropagation via Topological Sort
+### Automatic Backpropagation
 
 Rather than calling `.backward()` manually on each node, the engine automatically determines the correct order using a **topological sort** of the computation graph and propagates gradients from output to inputs in one call:
 
@@ -77,21 +59,68 @@ This mirrors exactly how PyTorch's autograd engine works internally.
 
 ---
 
+### Computational Graph Visualization
+
+Using `graphviz`, the full forward-pass graph is rendered as an SVG — showing every `Value` node, its data, its gradient, and the operation that produced it.
+
+```python
+draw_dot(out)
+```
+
+---
+
 ### Single Neuron Forward Pass
 
 ```python
-# A single neuron: out = tanh(x1·w1 + x2·w2 + b)
 x1, x2 = Value(2.0, label='x1'), Value(0.0, label='x2')
 w1, w2 = Value(-3.0, label='w1'), Value(1.0, label='w2')
-b = Value(6.7, label='b')
+b = Value(6.8813735870195432, label='b')
 
-x1w1 = x1 * w1;  x1w1.label = 'x1w1'
-x2w2 = x2 * w2;  x2w2.label = 'x2w2'
+x1w1 = x1 * w1;       x1w1.label = 'x1w1'
+x2w2 = x2 * w2;       x2w2.label = 'x2w2'
 n = x1w1 + x2w2 + b;  n.label = 'n'
-out = n.tanh();  out.label = 'out'
+
+# tanh expanded manually using implemented operations
+e = (2 * n).exp()
+out = (e - 1) / (e + 1)
+out.label = 'out'
 
 out.backward()
 draw_dot(out)
+```
+
+This verifies that the manually expanded form of `tanh` produces identical gradients to the built-in `tanh()` method — confirming all operation gradients are correct.
+
+---
+
+### `Neuron` Class
+
+A single artificial neuron with random weight initialization:
+
+```python
+n = Neuron(2)        # 2 inputs
+n([2.0, 3.0])        # returns a single Value
+```
+
+Computes: `out = tanh(w0*x0 + w1*x1 + b)`
+
+Weights and bias are initialized with `random.uniform(-1, 1)` to break symmetry and avoid tanh saturation at initialization.
+
+---
+
+### `Layer` Class (in progress)
+
+A layer of neurons where every neuron receives the same input and produces its own output:
+
+```python
+l = Layer(2, 3)      # 2 inputs, 3 neurons
+l([2.0, 3.0])        # returns a list of 3 Values
+```
+
+```
+x0 ──┬──→ [neuron 0] ──→ out0
+     ├──→ [neuron 1] ──→ out1
+     └──→ [neuron 2] ──→ out2
 ```
 
 ---
@@ -101,9 +130,9 @@ draw_dot(out)
 ```
 micrograd-from-scratch/
 │
-├── micrograd.ipynb       # Main development notebook (all implementations)
-├── micrograd.py          # Clean extracted Value class (coming soon)
+├── micrograd.ipynb       # Main development notebook
 ├── README.md
+├── .gitignore
 └── requirements.txt
 ```
 
@@ -112,7 +141,7 @@ micrograd-from-scratch/
 ## Installation
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/micrograd-from-scratch.git
+git clone https://github.com/NaosinLineya/micrograd-from-scratch.git
 cd micrograd-from-scratch
 
 pip install graphviz
@@ -130,35 +159,39 @@ jupyter notebook micrograd.ipynb
 
 - Python 3.x
 - `graphviz` (Python package + system binary)
-- `math` (standard library)
-- `jupyter` (for notebook)
+- `math`, `random` (standard library)
+- `jupyter`
 
 ---
 
 ## Roadmap
 
-Progress through Karpathy's *Zero to Hero* series:
-
-- [x] `Value` class with data and `_prev` tracking
-- [x] `__add__` and `__mul__` with graph construction
-- [x] `draw_dot` computational graph visualization
-- [x] Manual backward pass per operation
-- [x] `tanh` activation with local gradient
+- [x] `Value` class with data and `_prev` graph tracking
+- [x] `__add__` and `__mul__` with backward pass
+- [x] `__sub__`, `__neg__`, `__truediv__`, `__pow__` with backward pass
+- [x] `exp()` and `tanh()` activation with backward pass
+- [x] `__rmul__`, `__radd__` for mixed int/Value operations
+- [x] Computational graph visualization via `draw_dot`
 - [x] Automatic backpropagation via topological sort
-- [ ] `Neuron`, `Layer`, `MLP` classes
-- [ ] Training loop on a dataset
-- [ ] Loss function and gradient descent
-- [ ] Full MLP trained to convergence
+- [x] `Neuron` class with random initialization
+- [x] `Layer` class with forward pass
+- [ ] `Layer` — parameters method for gradient access
+- [ ] `MLP` class (multi-layer perceptron)
+- [ ] Loss function
+- [ ] Training loop with gradient descent
+- [ ] Full MLP trained to convergence on a dataset
 
 ---
 
 ## Key Concepts Covered
 
-**Automatic Differentiation** — Every operation on a `Value` stores a `_backward` closure that knows how to compute local gradients. Calling `.backward()` chains these closures in reverse topological order, implementing the chain rule automatically.
+**Automatic Differentiation** — Every operation on a `Value` stores a `_backward` closure that knows how to compute local gradients. Calling `.backward()` chains these closures via the chain rule automatically.
 
-**Computational Graph** — The graph of `Value` objects and operations is the same structure PyTorch builds internally. Understanding it is the prerequisite for understanding custom layers, gradient clipping, and debugging NaN gradients in research.
+**Operator Overloading** — Python's dunder methods (`__add__`, `__mul__`, etc.) allow `Value` objects to behave like numbers while secretly building a computation graph behind the scenes.
 
-**Topological Sort** — Ensures gradients flow from outputs to inputs in the correct dependency order, so no node accumulates its gradient before all downstream nodes have contributed.
+**Topological Sort** — Ensures gradients flow from outputs to inputs in the correct dependency order before any node accumulates its gradient.
+
+**Weight Initialization** — Random uniform initialization in [-1, 1] ensures neurons start different from each other and avoids tanh saturation at the first forward pass.
 
 ---
 
@@ -171,4 +204,4 @@ Progress through Karpathy's *Zero to Hero* series:
 
 ## About
 
-This project is part of my broader effort to build a rigorous foundation in machine learning from first principles, with the goal of conducting original research in deep learning. Understanding autograd at this level — before using PyTorch — ensures that implementation choices in future research are informed, not cargo-culted.
+This project is part of my broader effort to build a rigorous foundation in machine learning from first principles, with the goal of conducting original research in deep learning. Understanding autograd at this level — before using frameworks like PyTorch — ensures that implementation choices in future research are informed rather than cargo-culted.
